@@ -1,5 +1,5 @@
 import { STEPS, CATEGORIES, MARKING, VERSION, evaluate } from './algorithm.js';
-export const APP_VERSION = '0.3.0';
+export const APP_VERSION = '0.3.1';
 import { SOURCES } from './sources.js';
 import { GLOSSARY, gl, attachGlossary } from './glossary.js';
 import { FlowChart } from './flowchart.js';
@@ -565,4 +565,15 @@ updateCounter();
 route_();
 preloadScanner();
 try { navigator.storage?.persist?.(); } catch { /* optional */ }
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  // Neue Version im Hintergrund geladen: Hinweis statt automatischem Neuladen (könnte eine laufende Sichtung unterbrechen).
+  const hadSw = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadSw || document.querySelector('.update')) return;
+    const b = document.createElement('button');
+    b.className = 'update'; b.textContent = 'Neue Version verfügbar – tippen zum Neuladen';
+    b.onclick = () => location.reload();
+    document.body.append(b);
+  });
+  navigator.serviceWorker.register('sw.js').then((r) => r.update()).catch(() => {});
+}

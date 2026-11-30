@@ -1,9 +1,10 @@
 import { STEPS, CATEGORIES, MARKING, VERSION, evaluate } from './algorithm.js';
-export const APP_VERSION = '0.2.1';
+export const APP_VERSION = '0.3.0';
 import { SOURCES } from './sources.js';
 import { GLOSSARY, gl, attachGlossary } from './glossary.js';
 import { FlowChart } from './flowchart.js';
-import { scanQr, qrSvg } from './scanner.js';
+import { scanQr, qrSvg, preloadScanner } from './scanner.js';
+import { encodeList, collector, mergeInto } from './sync.js';
 import { CASES, QR_PREFIX, caseById, expectedAnswers, finding, vakFor } from './cases.js';
 
 const KEY = 'mstart.v1';
@@ -18,6 +19,7 @@ const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; 
 const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* voll/privat */ } };
 let db = read(KEY, null) || { meta: { abschnitt: '', team: '', prefix: '' }, patients: [] };
 let stats = read(TKEY, []);
+if (!db.meta.dev) { db.meta.dev = Math.random().toString(36).slice(2, 8); write(KEY, db); } // Geräte-ID für das Zusammenführen
 function save() { write(KEY, db); updateCounter(); }
 
 // ---------- Hilfen ----------
@@ -66,11 +68,11 @@ window.addEventListener('hashchange', route_);
 document.getElementById('btnHome').addEventListener('click', () => go('start'));
 const ROUTES = {
   sichten: () => viewFlow(), liste: () => viewList(), quellen: () => viewSources(), einsatz: () => viewSetup(),
-  glossar: () => viewGlossary(), training: () => viewTraining(), fallgeber: () => viewCaseGiver(), start: () => viewHome(),
+  glossar: () => viewGlossary(), training: () => viewTraining(), senden: () => viewSend(), fallgeber: () => viewCaseGiver(), start: () => viewHome(),
 };
 function route_() {
   const r = location.hash.slice(1) || 'start';
-  keepAwake(r === 'sichten' || r === 'fallgeber');
+  keepAwake(r === 'sichten' || r === 'fallgeber' || r === 'senden');
   document.body.classList.toggle('in-flow', r === 'sichten');
   (ROUTES[r] || viewHome)();
 }
@@ -133,7 +135,7 @@ function viewSetup() {
   });
   on('#reset', 'click', (e) => {
     if (!armed(e.currentTarget, `Wirklich alle ${db.patients.length} Einträge löschen? Nochmal tippen`)) return;
-    db = { meta: { abschnitt: '', team: '', prefix: db.meta.prefix }, patients: [] };
+    db = { meta: { abschnitt: '', team: '', prefix: db.meta.prefix, dev: db.meta.dev }, patients: [] };
     save(); go('start');
   });
 }
@@ -428,7 +430,7 @@ function viewList() {
     return `<li class="row">
       ${skBadge(p.sk)}
       <span class="row-main"><b>${esc(p.nr) || '<i class="muted">ohne Nr.</i>'}</b>
-        <span class="small muted">${time(p.ts)}${fl ? ' · ' + esc(fl) : ''}${p.note ? ' · ' + esc(p.note) : ''}</span>
+        <span class="small muted">${time(p.ts)}${p.team ? ' · Team ' + esc(p.team) : ''}${fl ? ' · ' + esc(fl) : ''}${p.note ? ' · ' + esc(p.note) : ''}</span>
         ${hist ? `<span class="small">Nachsichtung: ${esc(hist)}</span>` : ''}</span>
       <span class="row-btns"><button class="ghost sm" data-re="${p.id}">Nach­sichten</button>
       <button class="ghost sm" data-del="${p.id}" aria-label="Eintrag löschen">✕</button></span>
@@ -442,11 +444,15 @@ function viewList() {
       </div>
       <p class="small">Gesamt ${t.all} · ${gl('TP')} ${t.tp} · Kind ${t.kind} · ${gl('SHT')} ${t.sht} · Schwanger ${t.schwanger} · ${gl('Verbr.')} ${t.verbr}</p>
       <div class="row2"><button class="big" id="copy">Rückmeldung kopieren</button><button class="big" id="csv">CSV exportieren</button></div>
+      <div class="row2"><button class="big" data-go="senden">${QR_ICON} Liste senden</button><button class="big" id="collect">${QR_ICON} Listen einsammeln</button></div>
+      <p id="mergeMsg" class="banner" role="status" hidden></p>
       <textarea id="report" class="report" rows="4" readonly hidden></textarea>
       <ul class="list">${rows || '<li class="muted">Noch keine Einträge.</li>'}</ul>
       <button class="big primary" id="new">Patient sichten</button>
     </section>`, 'Vorsichtungsliste');
   on('#new', 'click', () => startFlow());
+  bindGo();
+  on('#collect', 'click', collectLists);
   on('[data-re]', 'click', (e) => startFlow({ recheckId: e.currentTarget.dataset.re }));
   on('[data-del]', 'click', (e) => {
     if (!armed(e.currentTarget, 'Löschen?')) return;
@@ -469,6 +475,47 @@ function viewList() {
     a.download = `vorsichtung_${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.csv`;
     a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   });
+}
+
+// ---------- Listen zusammenführen ----------
+async function collectLists() {
+  const c = collector(); const done = [];
+  await scanQr('Listen einsammeln', { manual: false, onCode: (v) => {
+    let r;
+    try { r = c.add(v); } catch { return { msg: 'Code nicht lesbar – bitte erneut scannen.' }; }
+    if (r.status === 'fremd') return { msg: 'Kein Listen-Code. Am anderen Gerät „Liste senden“ öffnen.' };
+    if (!r.list) return { msg: `Teil ${r.got} von ${r.n} gelesen – weiter auf das andere Gerät halten …` };
+    const m = mergeInto(db, r.list); save();
+    done.push(`Team ${r.list.team || '?'}: ${m.neu} neu, ${m.aktualisiert} aktualisiert, ${m.unveraendert} unverändert`
+      + (m.vakDoppelt.length ? `; doppelte VAK zusammengeführt: ${m.vakDoppelt.join(', ')}` : ''));
+    return { msg: `✓ ${done.at(-1)}. Nächstes Gerät scannen oder „Fertig“.` };
+  } });
+  viewList();
+  if (done.length) { const el = $view.querySelector('#mergeMsg'); el.hidden = false; el.textContent = 'Übernommen – ' + done.join(' · '); }
+}
+let sendGen = 0;
+async function viewSend() {
+  const gen = ++sendGen;
+  const parts = encodeList(db);
+  render(`<section class="stack center">
+      <p>Am Sammelgerät <b>Vorsichtungsliste → Listen einsammeln</b> öffnen und auf diesen Bildschirm richten.</p>
+      <div id="qrbox" class="qrbox"></div>
+      <p><b id="part"></b> · ${db.patients.length} Einträge${db.meta.team ? ' · Team ' + esc(db.meta.team) : ''}</p>
+      ${parts.length > 1 ? '<p class="small muted">Die Teile wechseln automatisch. Bildschirm ruhig halten, bis alle gelesen sind.</p><div class="row3"><button class="big" id="prev">‹ Teil</button><button class="big" id="pause">Pause</button><button class="big" id="next">Teil ›</button></div>' : ''}
+      <button class="big" data-go="liste">Zurück zur Liste</button>
+    </section>`, 'Liste senden');
+  bindGo();
+  const svgs = await Promise.all(parts.map((t) => qrSvg(t, 300, 'L')));
+  let i = 0; let paused = false;
+  const show = () => { const box = $view.querySelector('#qrbox'); if (!box || gen !== sendGen) return false; box.innerHTML = svgs[i]; $view.querySelector('#part').textContent = `Teil ${i + 1} von ${parts.length}`; return true; };
+  show();
+  on('#prev', 'click', () => { i = (i - 1 + parts.length) % parts.length; show(); });
+  on('#next', 'click', () => { i = (i + 1) % parts.length; show(); });
+  on('#pause', 'click', (e) => { paused = !paused; e.currentTarget.textContent = paused ? 'Weiter' : 'Pause'; });
+  if (parts.length > 1) {
+    const tick = () => { if (!paused) i = (i + 1) % parts.length; if (show()) setTimeout(tick, 1200); };
+    setTimeout(tick, 1200);
+  }
 }
 
 // ---------- Glossar ----------
@@ -516,5 +563,6 @@ function viewSources() {
 // ---------- Start ----------
 updateCounter();
 route_();
+preloadScanner();
 try { navigator.storage?.persist?.(); } catch { /* optional */ }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

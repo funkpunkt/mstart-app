@@ -204,5 +204,7 @@ select.big { font-size: 16px; color: var(--fg); }
 .scan-manual button { border-radius: 10px; border: 0; background: #fff; color: #000; font-weight: 700; padding: 0 16px; }
 .qri { width: 1.15em; height: 1.15em; vertical-align: -0.2em; margin-right: 6px; flex: none; }
 .scanbtn { display: inline-flex; align-items: center; white-space: nowrap; }
-.row2 > * { min-width: 0; }
+.row2 > *, .row3 > * { min-width: 0; }
+.row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+.row3 .big { font-size: 15px; padding-inline: 4px; text-align: center; }
 select.big { width: 100%; text-overflow: ellipsis; }

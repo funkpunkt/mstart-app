@@ -1,6 +1,6 @@
 // Offline-Cache. Bei jeder Änderung an App-Dateien CACHE hochzählen.
-const CACHE = 'mstart-0.2.1';
-const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'algorithm.js', 'sources.js', 'glossary.js', 'flowchart.js', 'scanner.js', 'cases.js',
+const CACHE = 'mstart-0.3.0';
+const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'algorithm.js', 'sources.js', 'glossary.js', 'flowchart.js', 'scanner.js', 'cases.js', 'sync.js',
   'vendor/jsQR.js', 'vendor/qrcode.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 

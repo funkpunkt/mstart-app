@@ -75,3 +75,6 @@ export function finding(c, stepId) {
 
 export const QR_PREFIX = 'MSTART-FALL:';
 export const caseById = (id) => CASES.find((c) => c.id === id);
+
+// Übungs-Kartennummer (simulierte VAK) je Fall, Format „XX ZZZZ“
+export const vakFor = (c) => `TR 90${c.id}`;

@@ -1,10 +1,10 @@
 import { STEPS, CATEGORIES, MARKING, VERSION, evaluate } from './algorithm.js';
-export const APP_VERSION = '0.2.0';
+export const APP_VERSION = '0.2.1';
 import { SOURCES } from './sources.js';
 import { GLOSSARY, gl, attachGlossary } from './glossary.js';
 import { FlowChart } from './flowchart.js';
 import { scanQr, qrSvg } from './scanner.js';
-import { CASES, QR_PREFIX, caseById, expectedAnswers, finding } from './cases.js';
+import { CASES, QR_PREFIX, caseById, expectedAnswers, finding, vakFor } from './cases.js';
 
 const KEY = 'mstart.v1';
 const TKEY = 'mstart.training';
@@ -27,6 +27,7 @@ const secs = (ms) => `${Math.round(ms / 1000)} s`;
 const FLAGS = [['tp', 'TP'], ['kind', 'Kind'], ['sht', 'SHT'], ['schwanger', 'Schwanger'], ['verbr', 'Verbr.']];
 const glIdx = (label) => GLOSSARY.findIndex((g) => g.match.includes(label));
 const info = (label) => (glIdx(label) >= 0 ? `<button type="button" class="gl-i" data-gl="${glIdx(label)}" aria-label="Erklärung ${esc(label)}">i</button>` : '');
+const QR_ICON = '<svg class="qri" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M3 3h7v7H3zM5 5v3h3V5zM14 3h7v7h-7zM16 5v3h3V5zM3 14h7v7H3zM5 16v3h3v-3zM14 14h3v3h-3zM18 18h3v3h-3zM18 14h3v2h-3zM14 18h2v3h-2z"/></svg>';
 const skBadge = (id) => `<span class="sk r-${CATEGORIES[id].color}">${esc(CATEGORIES[id].label)}</span>`;
 
 function totals() {
@@ -83,7 +84,9 @@ function installHint() {
   return `<details class="small hintbox"><summary>App installieren (offline nutzbar)</summary>
     ${ios
       ? '<p>In Safari unten auf <b>Teilen</b> (Quadrat mit Pfeil) tippen → <b>Zum Home-Bildschirm</b>. Danach immer über das Symbol auf dem Home-Bildschirm öffnen.</p>'
-      : '<p>Im Browser-Menü (⋮) <b>App installieren</b> bzw. <b>Zum Startbildschirm hinzufügen</b> wählen.</p>'}
+      : /firefox|fxios/i.test(navigator.userAgent)
+        ? '<p>Firefox: Menü (⋮) → <b>Mehr</b> → <b>Zum Startbildschirm hinzufügen</b>. Zuverlässiger offline: Chrome.</p>'
+        : '<p>Im Browser-Menü (⋮) <b>App installieren</b> bzw. <b>Zum Startbildschirm hinzufügen</b> wählen.</p>'}
     <p>Vor dem Einsatz einmal mit Internet öffnen – danach funktioniert die App ohne Netz.</p></details>`;
 }
 function viewHome() {
@@ -179,7 +182,8 @@ function refresh() {
   if (ev.done) {
     $a.hidden = true;
     if (ev.result === 'ABBRUCH') return showAbort();
-    return flow.mode === 'einsatz' ? showResult(ev) : showEvaluation(ev, wrong);
+    if (flow.mode === 'einsatz') return showResult(ev);
+    return flow.mode === 'duo' && !flow.vakDone ? showVakStep(ev) : showEvaluation(ev, wrong);
   }
   $a.hidden = false;
   chart.after.innerHTML = '';
@@ -201,6 +205,7 @@ function answer(a) {
   refresh();
 }
 function back() {
+  if (flow.vakDone) { flow.vakDone = false; return refresh(); }
   if (flow.pending) flow.pending = null;
   else flow.answers.pop();
   refresh();
@@ -231,7 +236,7 @@ function showResult(ev) {
       <ul class="marks">${marks}</ul>
       <label for="nr">Patientennummer (${gl('VAK')})</label>
       <div class="inrow"><input id="nr" name="nr" value="${esc(recheck ? recheck.nr : pre)}" autocomplete="off" autocapitalize="characters">
-        <button type="button" class="sm scanbtn" id="scan">Scannen</button></div>
+        <button type="button" class="sm scanbtn" id="scan">${QR_ICON} VAK scannen</button></div>
       <div class="flags">
         ${FLAGS.map(([k, l]) => `<span class="chk"><label><input type="checkbox" name="${k}" ${val(k) ? 'checked' : ''}> ${l}</label>${info(l)}</span>`).join('')}
       </div>
@@ -287,6 +292,7 @@ function evaluationHtml(ev, wrong) {
   return `<div class="evalbox ${ok ? 'ok' : 'bad'}">
       <div class="ev-head">${ok ? '✓ Richtig' : '✗ Abweichung'}</div>
       <p>Dein Ergebnis: <b>${esc(name(ev.result))}</b> · Richtig: <b>${esc(name(exp.result))}</b> · Zeit: <b>${secs(flow.ms)}</b></p>
+      ${flow.mode === 'duo' ? `<p class="small">VAK-Nummer: <b>${esc(flow.vakNr || '–')}</b> ${norm(flow.vakNr) === norm(vakFor(c)) ? '✓ richtig erfasst' : `✗ erwartet ${esc(vakFor(c))}`}</p>` : ''}
       ${w ? `<p class="small">Hier lag der Fehler (im Schaubild rot markiert):</p><ul class="small">${w}</ul>` : ''}
       ${c.note ? `<p class="small"><b>Merke:</b> ${gl(c.note)}</p>` : ''}
     </div>
@@ -295,6 +301,26 @@ function evaluationHtml(ev, wrong) {
       <button class="big primary" id="next">${flow.mode === 'duo' ? 'Nächsten Fall scannen' : 'Nächster Fall'}</button>
     </div>
     <button class="big ghost" data-go="training">Zum Trainingsmenü</button>`;
+}
+// Training zu zweit: VAK-Nummer erfassen wie im Einsatz, dann auswerten
+function showVakStep(ev) {
+  const c = CATEGORIES[ev.result];
+  chart.after.innerHTML = `
+    <form class="stack result-form" id="f">
+      <div class="result r-${c.color}"><div class="r-label">${esc(c.label)}</div><div class="r-name">${esc(c.name)}</div></div>
+      <ul class="marks">${MARKING[ev.result].map((m) => `<li>${gl(m)}</li>`).join('')}</ul>
+      <label for="nr">Patientennummer (${gl('VAK')}) – Übungskarte auf Gerät B</label>
+      <div class="inrow"><input id="nr" name="nr" value="${esc(flow.vakNr || '')}" autocomplete="off" autocapitalize="characters">
+        <button type="button" class="sm scanbtn" id="scan">${QR_ICON} VAK scannen</button></div>
+      <div class="answers static">
+        <button class="ans no" type="button" id="b2">‹ Korrigieren</button>
+        <button class="ans yes" type="submit">Auswerten</button>
+      </div>
+    </form>`;
+  const f = chart.after.querySelector('#f');
+  f.querySelector('#b2').onclick = back;
+  f.querySelector('#scan').onclick = async () => { const v = await scanQr('Übungs-VAK scannen'); if (v && !v.startsWith(QR_PREFIX)) f.nr.value = v; };
+  f.onsubmit = (e) => { e.preventDefault(); flow.vakNr = f.nr.value.trim(); flow.vakDone = true; refresh(); };
 }
 function showEvaluation(ev, wrong) {
   chart.after.innerHTML = `<div class="stack">
@@ -308,9 +334,10 @@ function bindTrainingButtons() {
   a.querySelector('#next')?.addEventListener('click', () => (flow.mode === 'duo' ? scanCase() : startFlow({ mode: 'solo', case: randomCase(flow.case.id) })));
   a.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => go(b.dataset.go)));
 }
+const norm = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const randomCase = (not) => { const pool = CASES.filter((c) => c.id !== not); return pool[Math.floor(Math.random() * pool.length)]; };
 async function scanCase() {
-  const v = await scanQr('Fallkarte vom Fallgeber scannen');
+  const v = await scanQr('Falldaten vom Fallgeber scannen');
   if (!v) return;
   const id = v.startsWith(QR_PREFIX) ? v.slice(QR_PREFIX.length).trim() : v.replace(/\D/g, '').padStart(2, '0');
   const c = caseById(id);
@@ -330,10 +357,10 @@ function viewTraining() {
       <details class="hintbox"><summary>Fall auswählen (${CASES.length})</summary>
         <ul class="caselist">${CASES.map((c) => `<li><button class="ghost" data-case="${c.id}">${esc(c.id)} · ${esc(c.title)}</button></li>`).join('')}</ul></details>
       <h2 class="h">Zu zweit (2 Geräte)</h2>
-      <p class="small muted">Gerät B gibt den Fall vor und zeigt die Befunde für den Mimen oder Ausbilder. Gerät A scannt die Fallkarte und sichtet, ohne die Befunde zu sehen.</p>
+      <p class="small muted">Gerät B gibt den Fall vor und zeigt die Befunde für den Mimen oder Ausbilder. Gerät A scannt die Falldaten, sichtet ohne die Befunde zu sehen und scannt am Ende die Übungs-VAK.</p>
       <div class="row2">
         <button class="big" data-go="fallgeber">Gerät B: Fall geben</button>
-        <button class="big" id="duo">Gerät A: Fall scannen</button>
+        <button class="big" id="duo">${QR_ICON} Gerät A: Falldaten scannen</button>
       </div>
       <p id="msg" class="small warn" aria-live="polite" hidden></p>
       <h2 class="h">Deine Statistik</h2>
@@ -357,8 +384,11 @@ async function viewCaseGiver() {
         <button class="big" id="rnd">Zufälliger Fall</button>
         <select id="pick" class="big" aria-label="Fall wählen">${CASES.map((x) => `<option value="${x.id}" ${x.id === c.id ? 'selected' : ''}>${esc(x.id)} · ${esc(x.title)}</option>`).join('')}</select>
       </div>
-      <div class="qrbox" id="qr" aria-label="Fallkarte"></div>
-      <p class="small center">Gerät A scannt diesen Code (Fall ${esc(c.id)}).</p>
+      <button class="big" id="showCase" aria-expanded="false">${QR_ICON} Falldaten scannen</button>
+      <div id="caseBox" class="stack" hidden>
+        <p class="small center"><b>Trainings-Fallkarte – nur für das Training.</b> Gerät A scannt diesen Code (Fall ${esc(c.id)}).</p>
+        <div class="qrbox" id="qr" aria-label="QR-Code Falldaten"></div>
+      </div>
       <div class="src">
         <b>Fall ${esc(c.id)}: ${esc(c.title)}</b>
         <span>${esc(c.scene)}${c.alter ? ` (Alter: ${esc(c.alter)})` : ''}</span>
@@ -366,10 +396,21 @@ async function viewCaseGiver() {
       <h2 class="h">Befunde (auf Nachfrage nennen)</h2>
       <ul class="findings">${STEPS.map((s) => `<li><span class="muted small">${esc(c.kind && s.qKind ? s.qKind : s.q)}</span><br>${esc(finding(c, s.id))}</li>`).join('')}</ul>
       <details class="hintbox"><summary>Lösung für Ausbilder</summary><p>${exp.result === 'ABBRUCH' ? 'Nicht sichten' : skBadge(exp.result)}</p><p class="small">${gl(c.note)}</p></details>
+      <button class="big" id="showVak" aria-expanded="false">${QR_ICON} VAK scannen</button>
+      <div id="vakBox" class="stack" hidden>
+        <p class="small center"><b>Übungs-VAK</b> – Patientennummer ${esc(vakFor(c))}. Gerät A scannt sie am Ende der Sichtung.</p>
+        <div class="qrbox" id="vqr" aria-label="QR-Code Übungs-VAK"></div>
+      </div>
     </section>`, 'Fallgeber');
+  const toggle = (btn, box, fill) => on(btn, 'click', async (e) => {
+    const el = $view.querySelector(box); el.hidden = !el.hidden; e.currentTarget.setAttribute('aria-expanded', String(!el.hidden));
+    if (!el.hidden) { await fill(); el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+  });
+  const put = async (sel, text, fb) => { const el = $view.querySelector(sel); if (el.firstChild) return; try { el.innerHTML = await qrSvg(text, 260); } catch { el.textContent = fb; } };
+  toggle('#showCase', '#caseBox', () => put('#qr', QR_PREFIX + c.id, `Fallnummer: ${c.id}`));
+  toggle('#showVak', '#vakBox', () => put('#vqr', vakFor(c), vakFor(c)));
   on('#rnd', 'click', () => { giverCase = randomCase(c.id); viewCaseGiver(); });
   on('#pick', 'change', (e) => { giverCase = caseById(e.target.value); viewCaseGiver(); });
-  try { $view.querySelector('#qr').innerHTML = await qrSvg(QR_PREFIX + c.id, 260); } catch { $view.querySelector('#qr').textContent = `Fallnummer: ${c.id}`; }
 }
 
 // ---------- Liste ----------

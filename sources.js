@@ -15,7 +15,7 @@ export const SOURCES = [
     title: 'MAN-RL – Anlage „Ersteinschätzung – Vorsichtung – Kennzeichnung – Registrierung“',
     by: 'Bayerisches Staatsministerium des Innern, für Sport und Integration',
     date: 'Januar 2025',
-    use: 'Sichtungskategorien, Kennzeichnung (VAK, Flatterband, TP-Aufkleber), tödliche Verletzungen, Patientennummer XX-ZZZZ, Vorsichtungsliste',
+    use: 'Sichtungskategorien, Kennzeichnung (VAK, Flatterband, TP-Aufkleber), tödliche Verletzungen, Patientennummer XX-ZZZZ, Vorsichtungsliste, Nachschlage-Checklisten (Lagemeldung, Vorsichtungstasche)',
     url: 'https://www.kvb.de/fileadmin/kvb/Mitglieder/Versorgung/Notarztdienst/STMI-MAN-RL-2025-Ersteinschaetzung-Vorsichtung-Kennzeichnung-Registrierung.pdf',
   },
   {

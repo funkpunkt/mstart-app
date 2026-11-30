@@ -1,7 +1,7 @@
 // Offline-Cache. Beim Installieren am HTTP-Cache vorbei laden, sonst landen alte Dateien im neuen Cache.
 // Bei jeder Änderung an App-Dateien CACHE hochzählen.
-const CACHE = 'mstart-0.3.1';
-const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'algorithm.js', 'sources.js', 'glossary.js', 'flowchart.js', 'scanner.js', 'cases.js', 'sync.js',
+const CACHE = 'mstart-0.4.0';
+const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'algorithm.js', 'sources.js', 'glossary.js', 'flowchart.js', 'scanner.js', 'cases.js', 'sync.js', 'lookup.js',
   'vendor/jsQR.js', 'vendor/qrcode.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 

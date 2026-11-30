@@ -1,14 +1,16 @@
 import { STEPS, CATEGORIES, MARKING, VERSION, evaluate } from './algorithm.js';
-export const APP_VERSION = '0.3.1';
+export const APP_VERSION = '0.4.0';
 import { SOURCES } from './sources.js';
 import { GLOSSARY, gl, attachGlossary } from './glossary.js';
 import { FlowChart } from './flowchart.js';
 import { scanQr, qrSvg, preloadScanner } from './scanner.js';
+import { LOOKUP } from './lookup.js';
 import { encodeList, collector, mergeInto } from './sync.js';
 import { CASES, QR_PREFIX, caseById, expectedAnswers, finding, vakFor } from './cases.js';
 
 const KEY = 'mstart.v1';
 const TKEY = 'mstart.training';
+const LKEY = 'mstart.lookup';
 const $view = document.getElementById('view');
 const $title = document.getElementById('title');
 const $counter = document.getElementById('counter');
@@ -68,7 +70,7 @@ window.addEventListener('hashchange', route_);
 document.getElementById('btnHome').addEventListener('click', () => go('start'));
 const ROUTES = {
   sichten: () => viewFlow(), liste: () => viewList(), quellen: () => viewSources(), einsatz: () => viewSetup(),
-  glossar: () => viewGlossary(), training: () => viewTraining(), senden: () => viewSend(), fallgeber: () => viewCaseGiver(), start: () => viewHome(),
+  glossar: () => viewGlossary(), training: () => viewTraining(), senden: () => viewSend(), checklisten: () => viewLookup(), fallgeber: () => viewCaseGiver(), start: () => viewHome(),
 };
 function route_() {
   const r = location.hash.slice(1) || 'start';
@@ -99,12 +101,13 @@ function viewHome() {
       <button class="big" data-go="liste">Vorsichtungsliste <span class="pill">${t.all}</span></button>
       <div class="row2">
         <button class="big" data-go="training">Training</button>
-        <button class="big" data-go="glossar">Glossar</button>
+        <button class="big" data-go="checklisten">Checklisten</button>
       </div>
       <div class="row2">
-        <button class="big" data-go="einsatz">Einsatzdaten</button>
+        <button class="big" data-go="glossar">Glossar</button>
         <button class="big" data-go="quellen">Quellen</button>
       </div>
+      <button class="big" data-go="einsatz">Einsatzdaten</button>
       ${installHint()}
       <p class="small muted">App v${APP_VERSION} · ${esc(VERSION)}<br>Abschnitt: ${esc(db.meta.abschnitt) || '–'} · Team: ${esc(db.meta.team) || '–'}</p>
       <p class="small warn">Hilfsmittel für geschulte Einsatzkräfte. Maßgeblich sind die gültige MAN-RL und die Vorgaben des ÄLRD.</p>
@@ -516,6 +519,28 @@ async function viewSend() {
     const tick = () => { if (!paused) i = (i + 1) % parts.length; if (show()) setTimeout(tick, 1200); };
     setTimeout(tick, 1200);
   }
+}
+
+// ---------- Nachschlage-Checklisten ----------
+function viewLookup() {
+  const done = read(LKEY, {});
+  render(`<section class="stack">
+      ${LOOKUP.map((c) => `<details class="card lookup" data-id="${c.id}">
+        <summary><b>${esc(c.title)}</b> <span class="small muted" data-n></span></summary>
+        <p class="small">${esc(c.intro)}</p>
+        <ul class="chklist">${c.items.map((it, i) => `<li><label><input type="checkbox" data-i="${i}" ${(done[c.id] || []).includes(i) ? 'checked' : ''}> <span>${esc(it)}</span></label></li>`).join('')}</ul>
+        <p class="small muted">Quelle: ${esc(c.ref)}</p>
+        <button type="button" class="ghost sm" data-reset>Häkchen zurücksetzen</button>
+      </details>`).join('')}
+      <p class="small muted">Wörtlich aus der MAN-RL-Anlage „Ersteinschätzung – Vorsichtung – Kennzeichnung – Registrierung“ (StMI, Januar 2025). Häkchen bleiben auf dem Gerät gespeichert.</p>
+    </section>`, 'Checklisten');
+  const count = (d) => { const b = d.querySelectorAll('input:checked').length, n = d.querySelectorAll('input').length; d.querySelector('[data-n]').textContent = b ? `${b}/${n}` : ''; };
+  const store = (d) => { done[d.dataset.id] = [...d.querySelectorAll('input:checked')].map((x) => +x.dataset.i); write(LKEY, done); count(d); };
+  $view.querySelectorAll('.lookup').forEach((d) => {
+    count(d);
+    d.addEventListener('change', () => store(d));
+    d.querySelector('[data-reset]').onclick = () => { d.querySelectorAll('input').forEach((x) => { x.checked = false; }); store(d); };
+  });
 }
 
 // ---------- Glossar ----------

@@ -209,3 +209,11 @@ select.big { font-size: 16px; color: var(--fg); }
 .row3 .big { font-size: 15px; padding-inline: 4px; text-align: center; }
 select.big { width: 100%; text-overflow: ellipsis; }
 .update { position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 50; padding: 14px; border: 0; border-radius: 12px; background: #1a5fb4; color: #fff; font: inherit; font-weight: 600; box-shadow: 0 4px 16px rgba(0,0,0,.35); }
+.lookup { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; }
+.lookup summary { cursor: pointer; min-height: 40px; display: flex; align-items: center; gap: 8px; font-size: 18px; }
+.lookup summary [data-n] { margin-left: auto; }
+.chklist { list-style: none; margin: 8px 0; padding: 0; }
+.chklist li { border-top: 1px solid var(--line); }
+.chklist label { flex-direction: row; font-weight: 400; gap: 12px; align-items: flex-start; padding: 10px 0; font-size: 17px; line-height: 1.35; cursor: pointer; }
+.chklist input { width: 24px; height: 24px; flex: none; margin-top: 1px; }
+.chklist input:checked + span { color: var(--muted, #888); text-decoration: line-through; }

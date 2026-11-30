@@ -1,42 +1,43 @@
 import { STEPS, CATEGORIES, MARKING, VERSION, evaluate } from './algorithm.js';
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '0.2.0';
 import { SOURCES } from './sources.js';
+import { GLOSSARY, gl, attachGlossary } from './glossary.js';
+import { FlowChart } from './flowchart.js';
+import { scanQr, qrSvg } from './scanner.js';
+import { CASES, QR_PREFIX, caseById, expectedAnswers, finding } from './cases.js';
 
 const KEY = 'mstart.v1';
+const TKEY = 'mstart.training';
 const $view = document.getElementById('view');
 const $title = document.getElementById('title');
 const $counter = document.getElementById('counter');
+attachGlossary(document.body);
 
 // ---------- Speicher ----------
-function load() {
-  try { return JSON.parse(localStorage.getItem(KEY)) || null; } catch { return null; }
-}
-let db = load() || { meta: { abschnitt: '', team: '', prefix: '' }, patients: [] };
-function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* voll/privat – Daten bleiben im Speicher */ }
-  updateCounter();
-}
+const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* voll/privat */ } };
+let db = read(KEY, null) || { meta: { abschnitt: '', team: '', prefix: '' }, patients: [] };
+let stats = read(TKEY, []);
+function save() { write(KEY, db); updateCounter(); }
 
 // ---------- Hilfen ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const time = (ts) => new Date(ts).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+const secs = (ms) => `${Math.round(ms / 1000)} s`;
 const FLAGS = [['tp', 'TP'], ['kind', 'Kind'], ['sht', 'SHT'], ['schwanger', 'Schwanger'], ['verbr', 'Verbr.']];
+const glIdx = (label) => GLOSSARY.findIndex((g) => g.match.includes(label));
+const info = (label) => (glIdx(label) >= 0 ? `<button type="button" class="gl-i" data-gl="${glIdx(label)}" aria-label="Erklärung ${esc(label)}">i</button>` : '');
+const skBadge = (id) => `<span class="sk r-${CATEGORIES[id].color}">${esc(CATEGORIES[id].label)}</span>`;
 
 function totals() {
   const t = { all: db.patients.length, I: 0, II: 0, III: 0, EX: 0, tp: 0, kind: 0, sht: 0, schwanger: 0, verbr: 0 };
-  for (const p of db.patients) {
-    t[p.sk]++;
-    for (const [k] of FLAGS) if (p[k]) t[k]++;
-  }
+  for (const p of db.patients) { t[p.sk]++; for (const [k] of FLAGS) if (p[k]) t[k]++; }
   return t;
 }
 function updateCounter() {
   const t = totals();
-  $counter.innerHTML = t.all
-    ? `<span class="c-I">${t.I}</span><span class="c-II">${t.II}</span><span class="c-III">${t.III}</span>`
-    : '';
+  $counter.innerHTML = t.all ? `<span class="c-I">${t.I}</span><span class="c-II">${t.II}</span><span class="c-III">${t.III}</span>` : '';
 }
-
 let wakeLock = null;
 async function keepAwake(on) {
   try {
@@ -44,7 +45,6 @@ async function keepAwake(on) {
     if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
   } catch { /* nicht unterstützt */ }
 }
-
 function render(html, title = 'mSTaRT') {
   $title.textContent = title;
   $view.innerHTML = html;
@@ -52,7 +52,6 @@ function render(html, title = 'mSTaRT') {
   window.scrollTo(0, 0);
 }
 const on = (sel, ev, fn) => $view.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, fn));
-// Zweimal tippen zum Bestätigen (keine Browser-Dialoge, funktioniert überall)
 function armed(btn, label) {
   if (btn.dataset.armed) return true;
   btn.dataset.armed = '1'; const old = btn.innerHTML; btn.innerHTML = label; btn.classList.add('armed');
@@ -64,34 +63,19 @@ function armed(btn, label) {
 function go(route) { if (location.hash !== '#' + route) location.hash = route; else route_(); }
 window.addEventListener('hashchange', route_);
 document.getElementById('btnHome').addEventListener('click', () => go('start'));
-
+const ROUTES = {
+  sichten: () => viewFlow(), liste: () => viewList(), quellen: () => viewSources(), einsatz: () => viewSetup(),
+  glossar: () => viewGlossary(), training: () => viewTraining(), fallgeber: () => viewCaseGiver(), start: () => viewHome(),
+};
 function route_() {
   const r = location.hash.slice(1) || 'start';
-  keepAwake(r === 'sichten');
-  if (r === 'sichten') return viewFlow();
-  if (r === 'liste') return viewList();
-  if (r === 'quellen') return viewSources();
-  if (r === 'einsatz') return viewSetup();
-  return viewHome();
+  keepAwake(r === 'sichten' || r === 'fallgeber');
+  document.body.classList.toggle('in-flow', r === 'sichten');
+  (ROUTES[r] || viewHome)();
 }
+const bindGo = () => on('[data-go]', 'click', (e) => go(e.currentTarget.dataset.go));
 
 // ---------- Start ----------
-function viewHome() {
-  const t = totals();
-  render(`
-    <section class="stack">
-      <button class="big primary" id="new">Patient sichten</button>
-      <button class="big" data-go="liste">Vorsichtungsliste <span class="pill">${t.all}</span></button>
-      <button class="big" data-go="einsatz">Einsatzdaten</button>
-      <button class="big ghost" data-go="quellen">Quellen &amp; Hinweise</button>
-      <p class="small muted">App v${APP_VERSION} · ${esc(VERSION)}<br>Abschnitt: ${esc(db.meta.abschnitt) || '–'} · Team: ${esc(db.meta.team) || '–'}</p>
-      ${installHint()}
-      <p class="small warn">Hilfsmittel für geschulte Einsatzkräfte. Maßgeblich sind die gültige MAN-RL und die Vorgaben des ÄLRD.</p>
-    </section>`, 'mSTaRT Vorsichtung');
-  on('#new', 'click', startFlow);
-  on('[data-go]', 'click', (e) => go(e.currentTarget.dataset.go));
-}
-
 function installHint() {
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   if (standalone) return '';
@@ -102,15 +86,36 @@ function installHint() {
       : '<p>Im Browser-Menü (⋮) <b>App installieren</b> bzw. <b>Zum Startbildschirm hinzufügen</b> wählen.</p>'}
     <p>Vor dem Einsatz einmal mit Internet öffnen – danach funktioniert die App ohne Netz.</p></details>`;
 }
+function viewHome() {
+  const t = totals();
+  render(`
+    <section class="stack">
+      <button class="big primary" id="new">Patient sichten</button>
+      <button class="big" data-go="liste">Vorsichtungsliste <span class="pill">${t.all}</span></button>
+      <div class="row2">
+        <button class="big" data-go="training">Training</button>
+        <button class="big" data-go="glossar">Glossar</button>
+      </div>
+      <div class="row2">
+        <button class="big" data-go="einsatz">Einsatzdaten</button>
+        <button class="big" data-go="quellen">Quellen</button>
+      </div>
+      ${installHint()}
+      <p class="small muted">App v${APP_VERSION} · ${esc(VERSION)}<br>Abschnitt: ${esc(db.meta.abschnitt) || '–'} · Team: ${esc(db.meta.team) || '–'}</p>
+      <p class="small warn">Hilfsmittel für geschulte Einsatzkräfte. Maßgeblich sind die gültige MAN-RL und die Vorgaben des ÄLRD.</p>
+    </section>`, 'mSTaRT Vorsichtung');
+  on('#new', 'click', () => startFlow());
+  bindGo();
+}
 
 // ---------- Einsatzdaten ----------
 function viewSetup() {
   render(`
     <form class="stack" id="f">
-      <label>Sichtungsabschnitt<input name="abschnitt" value="${esc(db.meta.abschnitt)}" autocomplete="off"></label>
-      <label>Team<input name="team" value="${esc(db.meta.team)}" autocomplete="off"></label>
-      <label>Kennzeichen-Präfix für Patientennummer (z. B. RO)
-        <input name="prefix" value="${esc(db.meta.prefix)}" maxlength="3" autocapitalize="characters" autocomplete="off"></label>
+      <label for="abschnitt">Sichtungsabschnitt</label><input id="abschnitt" name="abschnitt" value="${esc(db.meta.abschnitt)}" autocomplete="off">
+      <label for="team">Team</label><input id="team" name="team" value="${esc(db.meta.team)}" autocomplete="off">
+      <label for="prefix">Kennzeichen-Präfix der Patientennummer (z. B. RO)</label>
+      <input id="prefix" name="prefix" value="${esc(db.meta.prefix)}" maxlength="3" autocapitalize="characters" autocomplete="off">
       <button class="big primary" type="submit">Speichern</button>
       <hr>
       <button class="big danger" type="button" id="reset">Einsatz beenden – alle Daten löschen</button>
@@ -130,120 +135,241 @@ function viewSetup() {
   });
 }
 
-// ---------- Sichtungsablauf ----------
-let flow = null; // { answers: [], kind: bool, pendingAction: string|null }
-function startFlow() { flow = { answers: [], kind: false, pendingAction: null }; go('sichten'); }
-
+// ---------- Sichtungsablauf (Einsatz und Training) ----------
+// flow: { mode: 'einsatz'|'solo'|'duo', answers, kind, pending, case?, t0, recheckId? }
+let flow = null;
+function startFlow(opts = {}) {
+  const c = opts.case || null;
+  const p = opts.recheckId ? db.patients.find((x) => x.id === opts.recheckId) : null;
+  flow = { mode: opts.mode || 'einsatz', answers: [], kind: c ? c.kind : !!p?.kind, pending: null, case: c, t0: Date.now(), recheckId: opts.recheckId || null };
+  go('sichten');
+}
+let chart = null;
 function viewFlow() {
   if (!flow) return startFlow();
-  const ev = evaluate(flow.answers);
-  if (ev.done) return ev.result === 'ABBRUCH' ? viewAbort() : viewResult(ev);
-  if (flow.pendingAction) return viewAction();
-  const s = STEPS[ev.stepIndex];
-  const q = flow.kind && s.qKind ? s.qKind : s.q;
-  const done = ev.actions.map((a) => `<li>✓ ${esc(a)}</li>`).join('');
+  const training = flow.mode !== 'einsatz';
+  const recheck = flow.recheckId && db.patients.find((p) => p.id === flow.recheckId);
   render(`
-    <div class="flow">
+    <div class="flowv">
       <div class="flow-top">
-        <button class="ghost sm" id="back" ${flow.answers.length ? '' : 'disabled'}>‹ Zurück</button>
-        <span class="muted small">Schritt ${ev.stepIndex + 1}/${STEPS.length}</span>
+        <button class="ghost sm" id="back">‹ Zurück</button>
+        <span class="muted small" id="stepno"></span>
         <label class="toggle"><input type="checkbox" id="kind" ${flow.kind ? 'checked' : ''}> Kind &lt; 10 J.</label>
       </div>
-      ${done ? `<ul class="done">${done}</ul>` : ''}
-      <div class="q">
-        ${s.tag ? `<span class="tag tag-${esc(s.tag)}">${esc(s.tag)}</span>` : ''}
-        <h2>${esc(q)}</h2>
-        ${s.hint ? `<p class="hint">${esc(s.hint)}</p>` : ''}
-        ${s.action ? `<p class="act">Bei Ja: ${esc(s.action)}</p>` : ''}
-      </div>
-      <div class="answers">
-        <button class="ans yes" id="yes">${esc(s.yesLabel)}</button>
-        <button class="ans no" id="no">${esc(s.noLabel)}</button>
-      </div>
-    </div>`, 'Sichten');
-  on('#yes', 'click', () => answer(true));
-  on('#no', 'click', () => answer(false));
+      ${recheck ? `<p class="banner">Nachsichtung ${esc(recheck.nr || 'ohne Nr.')} · bisher ${skBadge(recheck.sk)}</p>` : ''}
+      ${training ? `<details class="banner scene" ${flow.mode === 'duo' ? 'open' : ''}><summary><b>Fall ${esc(flow.case.id)}:</b> ${esc(flow.case.title)}</summary>
+        <p>${esc(flow.case.scene)}${flow.case.alter ? ` (Alter: ${esc(flow.case.alter)})` : ''}</p>
+        ${flow.mode === 'duo' ? '<p class="small muted">Befunde beim Partner (Fallgeber) erfragen.</p>' : ''}</details>` : ''}
+      <div id="chart"></div>
+      <div class="answers" id="answers"></div>
+    </div>`, training ? 'Training' : recheck ? 'Nachsichtung' : 'Sichten');
+  chart = new FlowChart($view.querySelector('#chart'));
   on('#back', 'click', back);
-  on('#kind', 'change', (e) => { flow.kind = e.target.checked; viewFlow(); });
+  on('#kind', 'change', (e) => { flow.kind = e.target.checked; refresh(); });
+  refresh();
+}
+function refresh() {
+  const find = flow.mode === 'solo' ? (s) => `Befund: ${finding(flow.case, s.id)}` : null;
+  const done = evaluate(flow.answers).done;
+  const wrong = done && flow.mode !== 'einsatz' ? mistakes() : null;
+  const ev = chart.update({ answers: flow.answers, kind: flow.kind, find, wrong: wrong && new Set(wrong.map((w) => w.i)) });
+  $view.querySelector('#stepno').textContent = ev.done ? 'Ergebnis' : `Schritt ${ev.stepIndex + 1}/${STEPS.length}`;
+  $view.querySelector('#back').disabled = !flow.answers.length;
+  const $a = $view.querySelector('#answers');
+  if (ev.done) {
+    $a.hidden = true;
+    if (ev.result === 'ABBRUCH') return showAbort();
+    return flow.mode === 'einsatz' ? showResult(ev) : showEvaluation(ev, wrong);
+  }
+  $a.hidden = false;
+  chart.after.innerHTML = '';
+  if (flow.pending) {
+    $a.innerHTML = `<button class="ans yes wide" id="ok">${esc(flow.pending)} – erledigt, weiter</button>`;
+    $a.querySelector('#ok').onclick = () => { flow.pending = null; refresh(); };
+    return;
+  }
+  const s = STEPS[ev.stepIndex];
+  $a.innerHTML = `<button class="ans yes" id="yes">${esc(s.yesLabel)}</button><button class="ans no" id="no">${esc(s.noLabel)}</button>`;
+  $a.querySelector('#yes').onclick = () => answer(true);
+  $a.querySelector('#no').onclick = () => answer(false);
 }
 function answer(a) {
   const s = STEPS[evaluate(flow.answers).stepIndex];
   flow.answers.push(a);
-  if (a && s.yes === 'ACTION_NEXT') flow.pendingAction = s.action;
-  viewFlow();
+  if (a && s.yes === 'ACTION_NEXT') flow.pending = s.action;
+  navigator.vibrate?.(15);
+  refresh();
 }
 function back() {
-  if (flow.pendingAction) flow.pendingAction = null;
+  if (flow.pending) flow.pending = null;
   else flow.answers.pop();
-  viewFlow();
+  refresh();
 }
-function viewAction() {
-  render(`
-    <div class="flow">
-      <div class="flow-top"><button class="ghost sm" id="back">‹ Zurück</button></div>
-      <div class="q action-box">
-        <span class="tag tag-C">C</span>
-        <h2>${esc(flow.pendingAction)}</h2>
-        <p class="hint">Danach Checkliste fortsetzen.</p>
-      </div>
-      <div class="answers"><button class="ans yes" id="ok">Erledigt – weiter</button></div>
-    </div>`, 'Sofortmaßnahme');
-  on('#ok', 'click', () => { flow.pendingAction = null; viewFlow(); });
-  on('#back', 'click', back);
-}
-function viewAbort() {
-  render(`
-    <div class="flow">
-      <div class="q result r-abort">
-        <h2>Nicht sichten!</h2>
-        <p>Eigenschutz beachten. Gefahr (z. B. LbEL, CBRN-Hinweise) an Einsatzleitung melden.</p>
-      </div>
-      <div class="answers">
-        <button class="ans no" id="back">‹ Zurück</button>
-        <button class="ans" id="home">Abbrechen</button>
-      </div>
-    </div>`, 'Abbruch');
-  on('#back', 'click', back);
-  on('#home', 'click', () => { flow = null; go('start'); });
+function showAbort() {
+  chart.after.innerHTML = `
+    <div class="result r-abort"><div class="r-name">Nicht sichten!</div>
+      <p>${gl('Eigenschutz beachten. Gefahr (z. B. LbEL, CBRN-Hinweise) an Einsatzleitung melden.')}</p></div>
+    ${flow.mode !== 'einsatz' ? evaluationHtml(evaluate(flow.answers), mistakes()) : ''}
+    <div class="answers static"><button class="ans no" id="b2">‹ Zurück</button><button class="ans" id="home">Beenden</button></div>`;
+  chart.after.querySelector('#b2').onclick = back;
+  chart.after.querySelector('#home').onclick = () => { flow = null; go('start'); };
+  bindTrainingButtons();
 }
 
-function viewResult(ev) {
+function showResult(ev) {
   const c = CATEGORIES[ev.result];
-  const marks = MARKING[ev.result].map((m) => `<li>${esc(m)}</li>`).join('');
-  const acts = ev.actions.map((a) => `<li>✓ ${esc(a)}</li>`).join('');
-  const reason = STEPS[ev.stepIndex];
+  const recheck = flow.recheckId && db.patients.find((p) => p.id === flow.recheckId);
+  const marks = MARKING[ev.result].map((m) => `<li>${gl(m)}</li>`).join('');
+  const acts = ev.actions.map((a) => `<li>✓ ${gl(a)}</li>`).join('');
   const pre = db.meta.prefix ? db.meta.prefix + ' ' : '';
-  render(`
-    <form class="flow result-form" id="f">
-      <div class="result r-${c.color}">
-        <div class="r-label">${esc(c.label)}</div>
-        <div class="r-name">${esc(c.name)}</div>
-        <div class="r-why">wegen: ${esc(flow.kind && reason.qKind ? reason.qKind : reason.q)}</div>
-      </div>
+  const val = (k) => (recheck ? recheck[k] : k === 'kind' ? flow.kind : false);
+  chart.after.innerHTML = `
+    <form class="stack result-form" id="f">
+      <div class="result r-${c.color}"><div class="r-label">${esc(c.label)}</div><div class="r-name">${esc(c.name)}</div></div>
+      ${recheck && recheck.sk !== ev.result ? `<p class="banner">Kategoriewechsel: ${skBadge(recheck.sk)} → ${skBadge(ev.result)}</p>` : ''}
       ${acts ? `<ul class="done">${acts}</ul>` : ''}
       <ul class="marks">${marks}</ul>
-      <label>Patientennummer (VAK)
-        <input name="nr" value="${esc(pre)}" autocomplete="off" autocapitalize="characters" inputmode="text"></label>
+      <label for="nr">Patientennummer (${gl('VAK')})</label>
+      <div class="inrow"><input id="nr" name="nr" value="${esc(recheck ? recheck.nr : pre)}" autocomplete="off" autocapitalize="characters">
+        <button type="button" class="sm scanbtn" id="scan">Scannen</button></div>
       <div class="flags">
-        ${FLAGS.map(([k, l]) => `<label class="chk"><input type="checkbox" name="${k}" ${k === 'kind' && flow.kind ? 'checked' : ''}> ${l}</label>`).join('')}
+        ${FLAGS.map(([k, l]) => `<span class="chk"><label><input type="checkbox" name="${k}" ${val(k) ? 'checked' : ''}> ${l}</label>${info(l)}</span>`).join('')}
       </div>
-      <label>Bemerkung<input name="note" autocomplete="off"></label>
-      <div class="answers">
-        <button class="ans no" type="button" id="back">‹ Korrigieren</button>
-        <button class="ans yes" type="submit">Speichern &amp; nächster</button>
+      <label for="note">Bemerkung</label><input id="note" name="note" value="${esc(recheck?.note || '')}" autocomplete="off">
+      <div class="answers static">
+        <button class="ans no" type="button" id="b2">‹ Korrigieren</button>
+        <button class="ans yes" type="submit">${recheck ? 'Speichern' : 'Speichern &amp; nächster'}</button>
       </div>
-    </form>`, c.label);
-  on('#back', 'click', back);
-  on('#f', 'submit', (e) => {
+    </form>`;
+  const f = chart.after.querySelector('#f');
+  f.querySelector('#b2').onclick = back;
+  f.querySelector('#scan').onclick = async () => {
+    const v = await scanQr('Patientennummer (VAK) scannen');
+    if (v) f.nr.value = v.startsWith(QR_PREFIX) ? f.nr.value : v;
+  };
+  f.onsubmit = (e) => {
     e.preventDefault();
-    const fd = new FormData(e.target);
+    const fd = new FormData(f);
     const nr = fd.get('nr').trim();
-    const p = { id: Date.now().toString(36), ts: Date.now(), sk: ev.result, nr: nr === pre.trim() ? '' : nr, note: fd.get('note').trim(), actions: ev.actions };
-    for (const [k] of FLAGS) p[k] = fd.get(k) === 'on';
-    db.patients.push(p);
+    const data = { sk: ev.result, nr: nr === pre.trim() ? '' : nr, note: fd.get('note').trim() };
+    for (const [k] of FLAGS) data[k] = fd.get(k) === 'on';
+    if (recheck) {
+      recheck.history = [...(recheck.history || []), { ts: Date.now(), sk: ev.result, from: recheck.sk }];
+      recheck.actions = [...new Set([...(recheck.actions || []), ...ev.actions])];
+      Object.assign(recheck, data);
+      save(); flow = null; go('liste');
+      return;
+    }
+    db.patients.push({ id: Date.now().toString(36), ts: Date.now(), actions: ev.actions, history: [], ...data });
     save();
     startFlow();
-  });
+  };
+}
+
+// ---------- Training: Auswertung ----------
+function mistakes() {
+  const exp = expectedAnswers(flow.case);
+  const out = [];
+  const i = flow.answers.findIndex((a, k) => a !== exp[k]);
+  return i < 0 ? [] : [{ i, given: flow.answers[i], want: exp[i] }];
+}
+function evaluationHtml(ev, wrong) {
+  const c = flow.case;
+  const exp = evaluate(expectedAnswers(c));
+  const ok = ev.result === exp.result && !wrong.length;
+  const ms = Date.now() - flow.t0;
+  if (!flow.logged) { stats.push({ id: c.id, ok, ms, ts: Date.now(), mode: flow.mode }); write(TKEY, stats.slice(-500)); flow.logged = true; flow.ms = ms; }
+  const name = (id) => (id === 'ABBRUCH' ? 'Nicht sichten' : CATEGORIES[id].label);
+  const w = wrong.map((x) => {
+    const s = STEPS[x.i];
+    return `<li><b>${esc(c.kind && s.qKind ? s.qKind : s.q)}</b><br>Deine Antwort: ${x.given ? s.yesLabel : s.noLabel} · richtig: ${x.want ? s.yesLabel : s.noLabel}<br><span class="muted">${esc(finding(c, s.id))}</span></li>`;
+  }).join('');
+  return `<div class="evalbox ${ok ? 'ok' : 'bad'}">
+      <div class="ev-head">${ok ? '✓ Richtig' : '✗ Abweichung'}</div>
+      <p>Dein Ergebnis: <b>${esc(name(ev.result))}</b> · Richtig: <b>${esc(name(exp.result))}</b> · Zeit: <b>${secs(flow.ms)}</b></p>
+      ${w ? `<p class="small">Hier lag der Fehler (im Schaubild rot markiert):</p><ul class="small">${w}</ul>` : ''}
+      ${c.note ? `<p class="small"><b>Merke:</b> ${gl(c.note)}</p>` : ''}
+    </div>
+    <div class="row2">
+      <button class="big" id="again">Fall wiederholen</button>
+      <button class="big primary" id="next">${flow.mode === 'duo' ? 'Nächsten Fall scannen' : 'Nächster Fall'}</button>
+    </div>
+    <button class="big ghost" data-go="training">Zum Trainingsmenü</button>`;
+}
+function showEvaluation(ev, wrong) {
+  chart.after.innerHTML = `<div class="stack">
+    <div class="result r-${CATEGORIES[ev.result].color}"><div class="r-label">${esc(CATEGORIES[ev.result].label)}</div><div class="r-name">${esc(CATEGORIES[ev.result].name)}</div></div>
+    ${evaluationHtml(ev, wrong)}</div>`;
+  bindTrainingButtons();
+}
+function bindTrainingButtons() {
+  const a = chart.after;
+  a.querySelector('#again')?.addEventListener('click', () => startFlow({ mode: flow.mode, case: flow.case }));
+  a.querySelector('#next')?.addEventListener('click', () => (flow.mode === 'duo' ? scanCase() : startFlow({ mode: 'solo', case: randomCase(flow.case.id) })));
+  a.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => go(b.dataset.go)));
+}
+const randomCase = (not) => { const pool = CASES.filter((c) => c.id !== not); return pool[Math.floor(Math.random() * pool.length)]; };
+async function scanCase() {
+  const v = await scanQr('Fallkarte vom Fallgeber scannen');
+  if (!v) return;
+  const id = v.startsWith(QR_PREFIX) ? v.slice(QR_PREFIX.length).trim() : v.replace(/\D/g, '').padStart(2, '0');
+  const c = caseById(id);
+  if (!c) { go('training'); setTimeout(() => { const m = $view.querySelector('#msg'); if (m) { m.textContent = `Kein Trainingsfall zu „${v}“ gefunden.`; m.hidden = false; } }, 50); return; }
+  startFlow({ mode: 'duo', case: c });
+}
+
+// ---------- Training: Menü und Fallgeber ----------
+function viewTraining() {
+  const n = stats.length, ok = stats.filter((s) => s.ok).length;
+  const avg = n ? stats.reduce((a, s) => a + s.ms, 0) / n : 0;
+  render(`
+    <section class="stack">
+      <p class="small">Geübt wird in derselben Oberfläche wie im Einsatz. Ergebnisse werden nicht in die Vorsichtungsliste übernommen.</p>
+      <h2 class="h">Allein üben</h2>
+      <button class="big primary" id="solo">Zufälliger Fall</button>
+      <details class="hintbox"><summary>Fall auswählen (${CASES.length})</summary>
+        <ul class="caselist">${CASES.map((c) => `<li><button class="ghost" data-case="${c.id}">${esc(c.id)} · ${esc(c.title)}</button></li>`).join('')}</ul></details>
+      <h2 class="h">Zu zweit (2 Geräte)</h2>
+      <p class="small muted">Gerät B gibt den Fall vor und zeigt die Befunde für den Mimen oder Ausbilder. Gerät A scannt die Fallkarte und sichtet, ohne die Befunde zu sehen.</p>
+      <div class="row2">
+        <button class="big" data-go="fallgeber">Gerät B: Fall geben</button>
+        <button class="big" id="duo">Gerät A: Fall scannen</button>
+      </div>
+      <p id="msg" class="small warn" aria-live="polite" hidden></p>
+      <h2 class="h">Deine Statistik</h2>
+      <p class="small">${n ? `${n} Fälle · ${Math.round((ok / n) * 100)} % richtig · Ø ${secs(avg)}` : 'Noch keine Übungen.'}</p>
+      ${n ? '<button class="big ghost" id="clr">Statistik löschen</button>' : ''}
+    </section>`, 'Training');
+  bindGo();
+  on('#solo', 'click', () => startFlow({ mode: 'solo', case: randomCase() }));
+  on('[data-case]', 'click', (e) => startFlow({ mode: 'solo', case: caseById(e.currentTarget.dataset.case) }));
+  on('#duo', 'click', scanCase);
+  on('#clr', 'click', (e) => { if (armed(e.currentTarget, 'Wirklich löschen? Nochmal tippen')) { stats = []; write(TKEY, stats); viewTraining(); } });
+}
+let giverCase = null;
+async function viewCaseGiver() {
+  giverCase ||= randomCase();
+  const c = giverCase;
+  const exp = evaluate(expectedAnswers(c));
+  render(`
+    <section class="stack">
+      <div class="row2">
+        <button class="big" id="rnd">Zufälliger Fall</button>
+        <select id="pick" class="big" aria-label="Fall wählen">${CASES.map((x) => `<option value="${x.id}" ${x.id === c.id ? 'selected' : ''}>${esc(x.id)} · ${esc(x.title)}</option>`).join('')}</select>
+      </div>
+      <div class="qrbox" id="qr" aria-label="Fallkarte"></div>
+      <p class="small center">Gerät A scannt diesen Code (Fall ${esc(c.id)}).</p>
+      <div class="src">
+        <b>Fall ${esc(c.id)}: ${esc(c.title)}</b>
+        <span>${esc(c.scene)}${c.alter ? ` (Alter: ${esc(c.alter)})` : ''}</span>
+      </div>
+      <h2 class="h">Befunde (auf Nachfrage nennen)</h2>
+      <ul class="findings">${STEPS.map((s) => `<li><span class="muted small">${esc(c.kind && s.qKind ? s.qKind : s.q)}</span><br>${esc(finding(c, s.id))}</li>`).join('')}</ul>
+      <details class="hintbox"><summary>Lösung für Ausbilder</summary><p>${exp.result === 'ABBRUCH' ? 'Nicht sichten' : skBadge(exp.result)}</p><p class="small">${gl(c.note)}</p></details>
+    </section>`, 'Fallgeber');
+  on('#rnd', 'click', () => { giverCase = randomCase(c.id); viewCaseGiver(); });
+  on('#pick', 'change', (e) => { giverCase = caseById(e.target.value); viewCaseGiver(); });
+  try { $view.querySelector('#qr').innerHTML = await qrSvg(QR_PREFIX + c.id, 260); } catch { $view.querySelector('#qr').textContent = `Fallnummer: ${c.id}`; }
 }
 
 // ---------- Liste ----------
@@ -256,37 +382,34 @@ function reportText() {
 function viewList() {
   const t = totals();
   const rows = db.patients.slice().reverse().map((p) => {
-    const c = CATEGORIES[p.sk];
     const fl = FLAGS.filter(([k]) => p[k]).map(([, l]) => l).join(', ');
+    const hist = (p.history || []).map((h) => `${CATEGORIES[h.from].label}→${CATEGORIES[h.sk].label} ${time(h.ts)}`).join(' · ');
     return `<li class="row">
-      <span class="sk r-${c.color}">${esc(c.label)}</span>
+      ${skBadge(p.sk)}
       <span class="row-main"><b>${esc(p.nr) || '<i class="muted">ohne Nr.</i>'}</b>
-        <span class="small muted">${time(p.ts)}${fl ? ' · ' + esc(fl) : ''}${p.note ? ' · ' + esc(p.note) : ''}</span></span>
-      <button class="ghost sm" data-del="${p.id}" aria-label="Eintrag löschen">✕</button>
+        <span class="small muted">${time(p.ts)}${fl ? ' · ' + esc(fl) : ''}${p.note ? ' · ' + esc(p.note) : ''}</span>
+        ${hist ? `<span class="small">Nachsichtung: ${esc(hist)}</span>` : ''}</span>
+      <span class="row-btns"><button class="ghost sm" data-re="${p.id}">Nach­sichten</button>
+      <button class="ghost sm" data-del="${p.id}" aria-label="Eintrag löschen">✕</button></span>
     </li>`;
   }).join('');
   render(`
     <section class="stack">
       <div class="totals">
-        <div class="t r-rot"><b>${t.I}</b>SK I</div>
-        <div class="t r-gelb"><b>${t.II}</b>SK II</div>
-        <div class="t r-gruen"><b>${t.III}</b>SK III</div>
-        <div class="t r-schwarz"><b>${t.EX}</b>Tot</div>
+        <div class="t r-rot"><b>${t.I}</b>SK I</div><div class="t r-gelb"><b>${t.II}</b>SK II</div>
+        <div class="t r-gruen"><b>${t.III}</b>SK III</div><div class="t r-schwarz"><b>${t.EX}</b>Tot</div>
       </div>
-      <p class="small">Gesamt ${t.all} · TP ${t.tp} · Kind ${t.kind} · SHT ${t.sht} · Schwanger ${t.schwanger} · Verbr. ${t.verbr}</p>
-      <div class="row2">
-        <button class="big" id="copy">Rückmeldung kopieren</button>
-        <button class="big" id="csv">CSV exportieren</button>
-      </div>
+      <p class="small">Gesamt ${t.all} · ${gl('TP')} ${t.tp} · Kind ${t.kind} · ${gl('SHT')} ${t.sht} · Schwanger ${t.schwanger} · ${gl('Verbr.')} ${t.verbr}</p>
+      <div class="row2"><button class="big" id="copy">Rückmeldung kopieren</button><button class="big" id="csv">CSV exportieren</button></div>
       <textarea id="report" class="report" rows="4" readonly hidden></textarea>
       <ul class="list">${rows || '<li class="muted">Noch keine Einträge.</li>'}</ul>
       <button class="big primary" id="new">Patient sichten</button>
     </section>`, 'Vorsichtungsliste');
-  on('#new', 'click', startFlow);
+  on('#new', 'click', () => startFlow());
+  on('[data-re]', 'click', (e) => startFlow({ recheckId: e.currentTarget.dataset.re }));
   on('[data-del]', 'click', (e) => {
-    const id = e.currentTarget.dataset.del;
     if (!armed(e.currentTarget, 'Löschen?')) return;
-    db.patients = db.patients.filter((p) => p.id !== id);
+    db.patients = db.patients.filter((p) => p.id !== e.currentTarget.dataset.del);
     save(); viewList();
   });
   on('#copy', 'click', async (e) => {
@@ -295,15 +418,29 @@ function viewList() {
     try { await navigator.clipboard.writeText(txt); e.currentTarget.textContent = 'Kopiert ✓'; } catch { out.select(); }
   });
   on('#csv', 'click', () => {
-    const head = ['Zeit', 'Patientennummer', 'SK', ...FLAGS.map(([, l]) => l), 'Maßnahmen', 'Bemerkung'];
+    const head = ['Zeit', 'Patientennummer', 'SK', ...FLAGS.map(([, l]) => l), 'Maßnahmen', 'Nachsichtungen', 'Bemerkung'];
     const q = (v) => `"${String(v).replace(/"/g, '""')}"`;
-    const lines = db.patients.map((p) => [new Date(p.ts).toISOString(), p.nr, CATEGORIES[p.sk].label,
-      ...FLAGS.map(([k]) => (p[k] ? 'x' : '')), (p.actions || []).join('; '), p.note].map(q).join(';'));
+    const lines = db.patients.map((p) => [new Date(p.ts).toISOString(), p.nr, CATEGORIES[p.sk].label, ...FLAGS.map(([k]) => (p[k] ? 'x' : '')),
+      (p.actions || []).join('; '), (p.history || []).map((h) => `${new Date(h.ts).toISOString()} ${CATEGORIES[h.from].label}->${CATEGORIES[h.sk].label}`).join('; '), p.note].map(q).join(';'));
     const blob = new Blob(['﻿' + [head.map(q).join(';'), ...lines].join('\r\n')], { type: 'text/csv' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `vorsichtung_${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.csv`;
     a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+}
+
+// ---------- Glossar ----------
+function viewGlossary() {
+  render(`
+    <section class="stack">
+      <input id="q" type="search" placeholder="Begriff suchen …" aria-label="Glossar durchsuchen" autocomplete="off">
+      <dl class="gloss">${GLOSSARY.map((g) => `<div data-t="${esc((g.term + ' ' + g.text).toLowerCase())}"><dt>${esc(g.term)}</dt><dd>${esc(g.text)}</dd></div>`).join('')}</dl>
+      <p class="small muted">Tipp: Unterstrichene Begriffe in der App lassen sich antippen.</p>
+    </section>`, 'Glossar');
+  on('#q', 'input', (e) => {
+    const v = e.target.value.trim().toLowerCase();
+    $view.querySelectorAll('.gloss > div').forEach((d) => { d.hidden = v && !d.dataset.t.includes(v); });
   });
 }
 
@@ -326,11 +463,13 @@ function viewSources() {
       <ul class="small notes">
         <li>Die App ersetzt keine Ausbildung und keine Weisung von Einsatzleitung oder ÄLRD.</li>
         <li>Die Altersgrenze „Kind“ soll laut MAN-RL regional festgelegt werden; die Checkliste nennt für die Atemfrequenz „Kind unter 10 Jahre“.</li>
+        <li>Die Trainingsfälle sind Übungsbeispiele und keine amtlichen Fallbeschreibungen.</li>
         <li>Alle Daten bleiben ausschließlich auf diesem Gerät.</li>
+        <li>Verwendete Bibliotheken: jsQR (Apache-2.0), qrcode-generator (MIT).</li>
       </ul>
       <button class="big" data-go="start">Zurück</button>
     </section>`, 'Quellen');
-  on('[data-go]', 'click', (e) => go(e.currentTarget.dataset.go));
+  bindGo();
 }
 
 // ---------- Start ----------

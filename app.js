@@ -1,10 +1,10 @@
 import { STEPS, CATEGORIES, MARKING, VERSION, evaluate } from './algorithm.js';
-export const APP_VERSION = '0.4.0';
+export const APP_VERSION = '0.5.0';
 import { SOURCES } from './sources.js';
 import { GLOSSARY, gl, attachGlossary } from './glossary.js';
 import { FlowChart } from './flowchart.js';
 import { scanQr, qrSvg, preloadScanner } from './scanner.js';
-import { LOOKUP } from './lookup.js';
+import { FLOW, TASCHE } from './lookup.js';
 import { encodeList, collector, mergeInto } from './sync.js';
 import { CASES, QR_PREFIX, caseById, expectedAnswers, finding, vakFor } from './cases.js';
 
@@ -70,7 +70,7 @@ window.addEventListener('hashchange', route_);
 document.getElementById('btnHome').addEventListener('click', () => go('start'));
 const ROUTES = {
   sichten: () => viewFlow(), liste: () => viewList(), quellen: () => viewSources(), einsatz: () => viewSetup(),
-  glossar: () => viewGlossary(), training: () => viewTraining(), senden: () => viewSend(), checklisten: () => viewLookup(), fallgeber: () => viewCaseGiver(), start: () => viewHome(),
+  glossar: () => viewGlossary(), training: () => viewTraining(), senden: () => viewSend(), ablauf: () => viewLookup(), checklisten: () => viewLookup(), fallgeber: () => viewCaseGiver(), start: () => viewHome(),
 };
 function route_() {
   const r = location.hash.slice(1) || 'start';
@@ -101,7 +101,7 @@ function viewHome() {
       <button class="big" data-go="liste">Vorsichtungsliste <span class="pill">${t.all}</span></button>
       <div class="row2">
         <button class="big" data-go="training">Training</button>
-        <button class="big" data-go="checklisten">Checklisten</button>
+        <button class="big" data-go="ablauf">Ablauf</button>
       </div>
       <div class="row2">
         <button class="big" data-go="glossar">Glossar</button>
@@ -521,26 +521,35 @@ async function viewSend() {
   }
 }
 
-// ---------- Nachschlage-Checklisten ----------
+// ---------- Ablauf Ersteinschätzung ----------
 function viewLookup() {
   const done = read(LKEY, {});
+  const check = (c) => `<section class="card lookup" data-id="${c.id}">
+      <h3>${esc(c.title)} <span class="small muted" data-n></span></h3>
+      ${c.intro ? `<p class="small">${esc(c.intro)}</p>` : ''}
+      <ul class="chklist">${c.items.map((it, i) => `<li><label><input type="checkbox" data-i="${i}" ${(done[c.id] || []).includes(i) ? 'checked' : ''}> <span>${esc(it)}</span></label></li>`).join('')}</ul>
+      ${c.ref ? `<p class="small muted">Quelle: ${esc(c.ref)}</p>` : ''}
+    </section>`;
+  const info = (c) => `<details class="info"><summary><b>${esc(c.title)}</b></summary>
+      ${c.paras.map((p) => `<p class="small">${esc(p)}</p>`).join('')}
+      <p class="small muted">Quelle: ${esc(c.ref)}</p>
+    </details>`;
   render(`<section class="stack">
-      ${LOOKUP.map((c) => `<details class="card lookup" data-id="${c.id}">
-        <summary><b>${esc(c.title)}</b> <span class="small muted" data-n></span></summary>
-        <p class="small">${esc(c.intro)}</p>
-        <ul class="chklist">${c.items.map((it, i) => `<li><label><input type="checkbox" data-i="${i}" ${(done[c.id] || []).includes(i) ? 'checked' : ''}> <span>${esc(it)}</span></label></li>`).join('')}</ul>
-        <p class="small muted">Quelle: ${esc(c.ref)}</p>
-        <button type="button" class="ghost sm" data-reset>Häkchen zurücksetzen</button>
-      </details>`).join('')}
-      <p class="small muted">Wörtlich aus der MAN-RL-Anlage „Ersteinschätzung – Vorsichtung – Kennzeichnung – Registrierung“ (StMI, Januar 2025). Häkchen bleiben auf dem Gerät gespeichert.</p>
-    </section>`, 'Checklisten');
+      ${FLOW.map((c) => (c.type === 'info' ? info(c) : check(c))).join('')}
+      <button class="big" data-go="sichten">Vorsichtung starten</button>
+      <button type="button" class="ghost sm" data-reset="flow">Häkchen im Ablauf zurücksetzen</button>
+      <details class="info"><summary><b>${esc(TASCHE.title)}</b></summary>${check(TASCHE)}
+        <button type="button" class="ghost sm" data-reset="tasche">Häkchen Tasche zurücksetzen</button></details>
+      <p class="small muted">Erklärungen und Checklisten wörtlich aus der MAN-RL-Anlage „Ersteinschätzung – Vorsichtung – Kennzeichnung – Registrierung“ (StMI, Januar 2025), Überschriften der Erklärungen zusammengefasst. Häkchen bleiben auf dem Gerät gespeichert.</p>
+    </section>`, 'Ablauf');
+  bindGo();
+  const cards = [...$view.querySelectorAll('.lookup')];
   const count = (d) => { const b = d.querySelectorAll('input:checked').length, n = d.querySelectorAll('input').length; d.querySelector('[data-n]').textContent = b ? `${b}/${n}` : ''; };
   const store = (d) => { done[d.dataset.id] = [...d.querySelectorAll('input:checked')].map((x) => +x.dataset.i); write(LKEY, done); count(d); };
-  $view.querySelectorAll('.lookup').forEach((d) => {
-    count(d);
-    d.addEventListener('change', () => store(d));
-    d.querySelector('[data-reset]').onclick = () => { d.querySelectorAll('input').forEach((x) => { x.checked = false; }); store(d); };
-  });
+  cards.forEach((d) => { count(d); d.addEventListener('change', () => store(d)); });
+  $view.querySelectorAll('[data-reset]').forEach((b) => { b.onclick = () => {
+    cards.filter((d) => (b.dataset.reset === 'tasche') === (d.dataset.id === 'tasche')).forEach((d) => { d.querySelectorAll('input').forEach((x) => { x.checked = false; }); store(d); });
+  }; });
 }
 
 // ---------- Glossar ----------

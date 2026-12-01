@@ -1,5 +1,5 @@
 import { STEPS, CATEGORIES, MARKING, VERSION, evaluate } from './algorithm.js';
-export const APP_VERSION = '0.5.0';
+export const APP_VERSION = '0.5.1';
 import { SOURCES } from './sources.js';
 import { GLOSSARY, gl, attachGlossary } from './glossary.js';
 import { FlowChart } from './flowchart.js';
@@ -139,6 +139,7 @@ function viewSetup() {
   on('#reset', 'click', (e) => {
     if (!armed(e.currentTarget, `Wirklich alle ${db.patients.length} Einträge löschen? Nochmal tippen`)) return;
     db = { meta: { abschnitt: '', team: '', prefix: db.meta.prefix, dev: db.meta.dev }, patients: [] };
+    const lk = read(LKEY, {}); write(LKEY, lk.tasche ? { tasche: lk.tasche } : {}); // Häkchen im Ablauf zurück, Taschen-Check bleibt
     save(); go('start');
   });
 }
@@ -609,5 +610,11 @@ if ('serviceWorker' in navigator) {
     b.onclick = () => location.reload();
     document.body.append(b);
   });
-  navigator.serviceWorker.register('sw.js').then((r) => r.update()).catch(() => {});
+  // Auch beim Zurückholen aus dem Hintergrund nach Updates sehen: Eine installierte App wird oft nur fortgesetzt, nicht neu gestartet.
+  navigator.serviceWorker.register('sw.js').then((r) => {
+    const check = () => { if (navigator.onLine) r.update().catch(() => {}); };
+    check();
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+    setInterval(check, 30 * 60 * 1000);
+  }).catch(() => {});
 }
